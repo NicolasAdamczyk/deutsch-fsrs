@@ -1,35 +1,71 @@
 import {
   createEmptyCard,
   fsrs,
-  generatorParameters,
   Rating,
+  State,
   type Card as FsrsCard,
   type Grade,
-  type RecordLogItem,
+  type IPreview,
 } from 'ts-fsrs';
-import type { EnrichedDraft, VocabCard } from '../types/card';
-
-export const DEFAULT_MASTERY_STABILITY_DAYS = 60;
-
-const scheduler = fsrs(
-  generatorParameters({
-    enable_fuzz: true,
-  })
-);
+import type { EnrichedDraft, FsrsState, VocabCard } from '../types/card';
 
 export type ReviewChoice = 'again' | 'hard' | 'good' | 'easy';
 
-export function choiceToGrade(choice: ReviewChoice): Grade {
-  switch (choice) {
-    case 'again':
-      return Rating.Again;
-    case 'hard':
-      return Rating.Hard;
-    case 'good':
-      return Rating.Good;
-    case 'easy':
-      return Rating.Easy;
-  }
+export interface ReviewPreviews {
+  again: { card: FsrsCard };
+  hard: { card: FsrsCard };
+  good: { card: FsrsCard };
+  easy: { card: FsrsCard };
+}
+
+const scheduler = fsrs();
+
+function toDate(value: Date | string | undefined, fallback: Date): Date {
+  if (!value) return fallback;
+  const d = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(d.getTime()) ? fallback : d;
+}
+
+export function toFsrsState(card: FsrsCard): FsrsState {
+  return {
+    due: card.due,
+    stability: card.stability,
+    difficulty: card.difficulty,
+    elapsedDays: 0,
+    scheduled_days: card.scheduled_days,
+    learningSteps: card.learning_steps,
+    reps: card.reps,
+    lapses: card.lapses,
+    state: card.state,
+    last_review: card.last_review,
+    scheduledDays: card.scheduled_days,
+    lastReview: card.last_review,
+  };
+}
+
+export function toTsFsrsCard(fsrsState: FsrsState, now: Date = new Date()): FsrsCard {
+  const base = createEmptyCard(now);
+  const rawState = fsrsState.state;
+  const state =
+    typeof rawState === 'number' && rawState in State
+      ? (rawState as State)
+      : base.state;
+
+  const rawLastReview = fsrsState.last_review ?? fsrsState.lastReview;
+
+  return {
+    ...base,
+    due: toDate(fsrsState.due, now),
+    stability: fsrsState.stability ?? base.stability,
+    difficulty: fsrsState.difficulty ?? base.difficulty,
+    scheduled_days:
+      fsrsState.scheduled_days ?? fsrsState.scheduledDays ?? base.scheduled_days,
+    learning_steps: fsrsState.learningSteps ?? base.learning_steps,
+    reps: fsrsState.reps ?? base.reps,
+    lapses: fsrsState.lapses ?? base.lapses,
+    state,
+    last_review: rawLastReview ? toDate(rawLastReview, now) : undefined,
+  };
 }
 
 export function createVocabCardFromDraft(
@@ -37,8 +73,6 @@ export function createVocabCardFromDraft(
   now: Date = new Date()
 ): VocabCard {
   const iso = now.toISOString();
-  const fsrsCard: FsrsCard = createEmptyCard(now);
-
   return {
     id: crypto.randomUUID(),
     createdAt: iso,
@@ -50,43 +84,58 @@ export function createVocabCardFromDraft(
     type: draft.type,
     meta: draft.meta,
     examples: draft.examples,
-    fsrs: fsrsCard,
+    folderIds: [],
+    fsrs: toFsrsState(createEmptyCard(now)),
   };
 }
 
-export function previewRatings(card: VocabCard, now: Date = new Date()) {
-  const recordLog = scheduler.repeat(card.fsrs, now);
+export function isCardDue(card: VocabCard, now: Date = new Date()): boolean {
+  if (card.status !== 'active') return false;
+  const dueDate = toDate(card.fsrs.due, now);
+  return dueDate.getTime() <= now.getTime();
+}
+
+export function previewRatings(
+  card: VocabCard,
+  now: Date = new Date()
+): ReviewPreviews {
+  const fsrsCard = toTsFsrsCard(card.fsrs, now);
+  const recordLog: IPreview = scheduler.repeat(fsrsCard, now);
   return {
-    again: recordLog[Rating.Again],
-    hard: recordLog[Rating.Hard],
-    good: recordLog[Rating.Good],
-    easy: recordLog[Rating.Easy],
+    again: { card: recordLog[Rating.Again].card },
+    hard: { card: recordLog[Rating.Hard].card },
+    good: { card: recordLog[Rating.Good].card },
+    easy: { card: recordLog[Rating.Easy].card },
   };
 }
+
+const CHOICE_TO_GRADE: Record<ReviewChoice, Grade> = {
+  again: Rating.Again,
+  hard: Rating.Hard,
+  good: Rating.Good,
+  easy: Rating.Easy,
+};
 
 export function applyReview(
   card: VocabCard,
   choice: ReviewChoice,
-  masteryStabilityDays: number = DEFAULT_MASTERY_STABILITY_DAYS,
+  masteryStabilityDays: number,
   now: Date = new Date()
 ): VocabCard {
-  const grade = choiceToGrade(choice);
-  const recordLog = scheduler.repeat(card.fsrs, now);
-  const outcome: RecordLogItem = recordLog[grade];
-  const nextFsrs = outcome.card;
+  const fsrsCard = toTsFsrsCard(card.fsrs, now);
+  const recordLog: IPreview = scheduler.repeat(fsrsCard, now);
+  const nextFsrsCard = recordLog[CHOICE_TO_GRADE[choice]].card;
+  const nextState = toFsrsState(nextFsrsCard);
 
-  const isMasteredByStability = nextFsrs.stability >= masteryStabilityDays;
-  const status = isMasteredByStability ? 'mastered' : 'active';
+  const isMastered =
+    choice !== 'again' && nextFsrsCard.stability >= masteryStabilityDays;
 
   return {
     ...card,
+    status: isMastered ? 'mastered' : 'active',
+    masteredAt: isMastered ? now.toISOString() : undefined,
     updatedAt: now.toISOString(),
-    status,
-    masteredAt:
-      status === 'mastered'
-        ? card.masteredAt ?? now.toISOString()
-        : undefined,
-    fsrs: nextFsrs,
+    fsrs: nextState,
   };
 }
 
@@ -96,9 +145,9 @@ export function markCardMasteredManually(
 ): VocabCard {
   return {
     ...card,
-    updatedAt: now.toISOString(),
     status: 'mastered',
     masteredAt: now.toISOString(),
+    updatedAt: now.toISOString(),
   };
 }
 
@@ -108,17 +157,12 @@ export function reactivateCard(
 ): VocabCard {
   return {
     ...card,
-    updatedAt: now.toISOString(),
     status: 'active',
     masteredAt: undefined,
+    updatedAt: now.toISOString(),
     fsrs: {
       ...card.fsrs,
       due: now,
     },
   };
-}
-
-export function isCardDue(card: VocabCard, now: Date = new Date()): boolean {
-  if (card.status !== 'active') return false;
-  return new Date(card.fsrs.due).getTime() <= now.getTime();
 }

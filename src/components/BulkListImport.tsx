@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -11,8 +11,16 @@ import { db } from '../db/database';
 import { createVocabCardFromDraft } from '../services/fsrs';
 import * as geminiService from '../services/gemini';
 import * as speechService from '../services/speech';
-import type { EnrichedDraft, ExampleLength, Folder, GermanLevel } from '../types/card';
+import type {
+  EnrichedDraft,
+  ExampleLength,
+  Folder,
+  GermanLevel,
+  VocabCard,
+} from '../types/card';
+import { findDuplicateCardsForDraft } from '../utils/duplicateCheck';
 import { cleanWordList } from '../utils/listCleaner';
+import { DuplicateBanner } from './DuplicateBanner';
 import { FolderPicker } from './FolderPicker';
 import { formatGermanLabel, GrammarDetails, TypeBadge } from './GrammarBadge';
 
@@ -22,6 +30,7 @@ interface BulkListImportProps {
   exampleLength: ExampleLength;
   speechRate: number;
   folders: Folder[];
+  existingCards: VocabCard[];
   onImported: (count: number) => void;
   onNeedApiKey: () => void;
   onSpeechError?: (message: string) => void;
@@ -80,6 +89,7 @@ export function BulkListImport({
   exampleLength,
   speechRate,
   folders,
+  existingCards,
   onImported,
   onNeedApiKey,
   onSpeechError,
@@ -91,9 +101,22 @@ export function BulkListImport({
   const [drafts, setDrafts] = useState<EnrichedDraft[]>([]);
   const [selected, setSelected] = useState<boolean[]>([]);
   const [selectedFolderIds, setSelectedFolderIds] = useState<string[]>([]);
+  const [allowDuplicateConfirm, setAllowDuplicateConfirm] = useState(false);
   const [speakingKey, setSpeakingKey] = useState<string | null>(null);
 
   const cleaned = useMemo(() => cleanWordList(rawText), [rawText]);
+
+  const draftDuplicates = useMemo(
+    () =>
+      drafts.map((draft) =>
+        findDuplicateCardsForDraft(draft, existingCards, folders)
+      ),
+    [drafts, existingCards, folders]
+  );
+
+  useEffect(() => {
+    setAllowDuplicateConfirm(false);
+  }, [drafts, selected]);
 
   async function handleSpeak(text: string, key: string) {
     setSpeakingKey(key);
@@ -110,6 +133,7 @@ export function BulkListImport({
   async function handleEnrichOnly(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setAllowDuplicateConfirm(false);
 
     if (!apiKey.trim()) {
       onNeedApiKey();
@@ -159,6 +183,20 @@ export function BulkListImport({
     const chosen = drafts.filter((_, i) => selected[i]);
     if (chosen.length === 0) return;
 
+    const selectedHasDuplicates = drafts.some(
+      (draft, i) =>
+        selected[i] &&
+        findDuplicateCardsForDraft(draft, existingCards, folders).length > 0
+    );
+
+    if (selectedHasDuplicates && !allowDuplicateConfirm) {
+      setAllowDuplicateConfirm(true);
+      setError(
+        'Un ou plusieurs mots sélectionnés existent déjà dans ta base. Clique à nouveau sur « Ajouter quand même » pour forcer.'
+      );
+      return;
+    }
+
     const cardsToInsert = chosen.map((draft) => ({
       ...createVocabCardFromDraft(draft),
       folderIds: [...selectedFolderIds],
@@ -169,6 +207,8 @@ export function BulkListImport({
     setDrafts([]);
     setSelected([]);
     setSelectedFolderIds([]);
+    setAllowDuplicateConfirm(false);
+    setError(null);
     onImported(cardsToInsert.length);
   }
 
@@ -271,10 +311,14 @@ export function BulkListImport({
               type="button"
               onClick={() => void handleAddSelected()}
               disabled={chosenCount === 0}
-              className="btn-press inline-flex items-center gap-1.5 rounded-2xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
+              className={`btn-press inline-flex items-center gap-1.5 rounded-2xl px-4 py-2.5 text-xs font-bold text-white shadow-sm disabled:opacity-50 ${
+                allowDuplicateConfirm
+                  ? 'bg-amber-600 hover:bg-amber-700'
+                  : 'bg-emerald-600 hover:bg-emerald-700'
+              }`}
             >
               <Check className="h-4 w-4" />
-              Ajouter la sélection
+              {allowDuplicateConfirm ? 'Ajouter quand même' : 'Ajouter la sélection'}
             </button>
           </div>
 
@@ -282,6 +326,7 @@ export function BulkListImport({
             {drafts.map((draft, idx) => {
               const label = formatGermanLabel(draft.german, draft.type, draft.meta);
               const wordKey = `draft-${idx}`;
+              const dupes = draftDuplicates[idx] ?? [];
               return (
                 <div
                   key={`${draft.german}-${idx}`}
@@ -329,6 +374,8 @@ export function BulkListImport({
                       </button>
                     </div>
                   </div>
+
+                  <DuplicateBanner matches={dupes} />
 
                   <GrammarDetails meta={draft.meta} />
 

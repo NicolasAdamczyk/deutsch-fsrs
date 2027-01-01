@@ -83,12 +83,10 @@ export function CardsManager({
   const [inspectedCardId, setInspectedCardId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Création dossier
   const [showNewFolderForm, setShowNewFolderForm] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [newFolderColor, setNewFolderColor] = useState<string>('blue');
 
-  // Rangement groupé
   const [showBulkFolderModal, setShowBulkFolderModal] = useState(false);
   const [bulkFolderIds, setBulkFolderIds] = useState<string[]>([]);
 
@@ -434,7 +432,6 @@ export function CardsManager({
 
   return (
     <section className="space-y-3 animate-card-enter">
-      {/* Bloc Dossiers */}
       <div className="surface-card rounded-3xl p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800">
@@ -553,7 +550,6 @@ export function CardsManager({
         </div>
       </div>
 
-      {/* Filtres : recherche, statut, période */}
       <div className="surface-card rounded-3xl p-4 space-y-3">
         <div className="relative">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />

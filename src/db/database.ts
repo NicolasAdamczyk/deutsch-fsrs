@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import { createEmptyCard } from 'ts-fsrs';
+import { toFsrsState } from '../services/fsrs';
 import type { Folder, UserSettings, VocabCard } from '../types/card';
 
 export const DEFAULT_SETTINGS: UserSettings = {
@@ -138,17 +139,21 @@ export async function importCardsJson(rawJson: string): Promise<number> {
     await db.folders.bulkPut(parsed.folders);
   }
 
-  const normalized: VocabCard[] = parsed.cards.map((card) => ({
-    ...card,
-    folderIds: Array.isArray(card.folderIds) ? card.folderIds : [],
-    fsrs: {
-      ...card.fsrs,
-      due: new Date(card.fsrs.due),
-      last_review: card.fsrs.last_review
-        ? new Date(card.fsrs.last_review)
-        : undefined,
-    },
-  }));
+  const normalized: VocabCard[] = parsed.cards.map((card) => {
+    const due = new Date(card.fsrs.due);
+    const rawLastReview = card.fsrs.lastReview ?? card.fsrs.last_review;
+    const lastReview = rawLastReview ? new Date(rawLastReview) : undefined;
+    return {
+      ...card,
+      folderIds: Array.isArray(card.folderIds) ? card.folderIds : [],
+      fsrs: {
+        ...card.fsrs,
+        due,
+        lastReview,
+        last_review: lastReview,
+      },
+    };
+  });
 
   await db.cards.bulkPut(normalized);
   return normalized.length;
@@ -157,12 +162,13 @@ export async function importCardsJson(rawJson: string): Promise<number> {
 export async function resetCardsProgress(now: Date = new Date()): Promise<number> {
   const all = await db.cards.toArray();
   const iso = now.toISOString();
-  const reset = all.map((card) => ({
+  const freshFsrs = toFsrsState(createEmptyCard(now));
+  const reset: VocabCard[] = all.map((card) => ({
     ...card,
-    status: 'active' as const,
+    status: 'active',
     masteredAt: undefined,
     updatedAt: iso,
-    fsrs: createEmptyCard(now),
+    fsrs: { ...freshFsrs },
   }));
   await db.cards.bulkPut(reset);
   return reset.length;

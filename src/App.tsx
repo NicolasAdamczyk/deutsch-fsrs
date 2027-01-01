@@ -40,9 +40,11 @@ import type {
   GermanLevel,
   UserSettings,
 } from './types/card';
+import { findDuplicateCardsForDraft } from './utils/duplicateCheck';
 import { sanitizeRawInput } from './utils/listCleaner';
 import { BulkListImport } from './components/BulkListImport';
 import { CardsManager } from './components/CardsManager';
+import { DuplicateBanner } from './components/DuplicateBanner';
 import { FolderPicker } from './components/FolderPicker';
 import { StorageInfoModal } from './components/StorageInfoModal';
 import { formatGermanLabel, GrammarDetails, TypeBadge } from './components/GrammarBadge';
@@ -156,7 +158,6 @@ async function enrichSingleWithOptions(
 export function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('review');
   const [reviewMode, setReviewMode] = useState<ReviewMode>('mixed');
-  // Vide = réviser tout ; sinon ne réviser que les cartes appartenant à au moins un de ces dossiers
   const [reviewFolderIds, setReviewFolderIds] = useState<string[]>([]);
 
   const [rawInput, setRawInput] = useState('');
@@ -165,6 +166,7 @@ export function App() {
   const [enriching, setEnriching] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
   const [pendingDrafts, setPendingDrafts] = useState<EnrichedDraft[]>([]);
+  const [allowDuplicateConfirm, setAllowDuplicateConfirm] = useState(false);
 
   const [showAnswer, setShowAnswer] = useState(false);
   const [currentDirection, setCurrentDirection] = useState<'de_to_fr' | 'fr_to_de'>('de_to_fr');
@@ -194,12 +196,15 @@ export function App() {
     useLiveQuery(() => db.folders.orderBy('createdAt').toArray(), []) ?? [];
   const settings = useLiveQuery(() => db.settings.get('default'), []);
 
-  // Nettoie les dossiers supprimés du filtre de révision
   useEffect(() => {
     const validIds = new Set(folders.map((f) => f.id));
     setReviewFolderIds((prev) => prev.filter((id) => validIds.has(id)));
     setAddFolderIds((prev) => prev.filter((id) => validIds.has(id)));
   }, [folders]);
+
+  useEffect(() => {
+    setAllowDuplicateConfirm(false);
+  }, [pendingDrafts]);
 
   function showToast(message: string, tone: 'success' | 'error' | 'info' = 'info') {
     setToast({ message, tone });
@@ -335,6 +340,7 @@ export function App() {
   async function handleEnrichSingle(e: React.FormEvent) {
     e.preventDefault();
     setAddError(null);
+    setAllowDuplicateConfirm(false);
 
     if (!activeSettings.geminiApiKey.trim()) {
       setActiveTab('settings');
@@ -381,12 +387,27 @@ export function App() {
 
   async function handleConfirmAddDrafts() {
     if (pendingDrafts.length === 0) return;
+
+    const hasDuplicates = pendingDrafts.some(
+      (draft) => findDuplicateCardsForDraft(draft, cards, folders).length > 0
+    );
+
+    if (hasDuplicates && !allowDuplicateConfirm) {
+      setAllowDuplicateConfirm(true);
+      showToast(
+        'Doublon détecté : clique à nouveau sur Ajouter pour forcer l’insertion.',
+        'info'
+      );
+      return;
+    }
+
     const newCards = pendingDrafts.map((draft) => ({
       ...createVocabCardFromDraft(draft),
       folderIds: [...addFolderIds],
     }));
     await db.cards.bulkPut(newCards);
     setPendingDrafts([]);
+    setAllowDuplicateConfirm(false);
     setCleanedInputPreview(null);
     setRawInput('');
     setAddFolderIds([]);
@@ -507,7 +528,6 @@ export function App() {
       <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-4 pb-28 space-y-4">
         {activeTab === 'review' && (
           <section className="space-y-4 animate-card-enter">
-            {/* Sélecteur de sens */}
             <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-200/80 bg-white/90 p-1.5 shadow-xs">
               {(
                 [
@@ -534,7 +554,6 @@ export function App() {
               })}
             </div>
 
-            {/* Filtre par dossier(s) façon AnkiDroid */}
             {folders.length > 0 && (
               <div className="surface-card flex items-center gap-1.5 overflow-x-auto rounded-2xl px-3 py-2">
                 <FolderIcon className="h-3.5 w-3.5 shrink-0 text-blue-600 mr-0.5" />
@@ -824,6 +843,7 @@ export function App() {
                 {pendingDrafts.map((draft, idx) => {
                   const label = formatGermanLabel(draft.german, draft.type, draft.meta);
                   const wordKey = `draft-${idx}`;
+                  const duplicates = findDuplicateCardsForDraft(draft, cards, folders);
                   return (
                     <div
                       key={`${draft.german}-${idx}`}
@@ -882,6 +902,8 @@ export function App() {
                         </div>
                       </div>
 
+                      <DuplicateBanner matches={duplicates} />
+
                       <GrammarDetails meta={draft.meta} />
 
                       {draft.examples.length > 0 && (
@@ -921,11 +943,18 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => void handleConfirmAddDrafts()}
-                  className="btn-press w-full min-h-12 inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-600 py-3.5 text-sm font-bold text-white shadow-md shadow-emerald-600/25 hover:bg-emerald-700"
+                  className={`btn-press w-full min-h-12 inline-flex items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-bold text-white shadow-md ${
+                    allowDuplicateConfirm
+                      ? 'bg-amber-600 hover:bg-amber-700'
+                      : 'bg-emerald-600 hover:bg-emerald-700'
+                  }`}
                 >
                   <Plus className="h-4 w-4" />
-                  Ajouter {pendingDrafts.length}{' '}
-                  {pendingDrafts.length > 1 ? 'cartes' : 'carte'}
+                  {allowDuplicateConfirm
+                    ? 'Ajouter quand même'
+                    : `Ajouter ${pendingDrafts.length} ${
+                        pendingDrafts.length > 1 ? 'cartes' : 'carte'
+                      }`}
                 </button>
               </div>
             )}
@@ -939,6 +968,7 @@ export function App() {
             exampleLength={activeSettings.exampleLength}
             speechRate={activeSettings.speechRate}
             folders={folders}
+            existingCards={cards}
             onImported={(count) => {
               showToast(`${count} carte(s) ajoutée(s) depuis la liste.`, 'success');
               setActiveTab('review');

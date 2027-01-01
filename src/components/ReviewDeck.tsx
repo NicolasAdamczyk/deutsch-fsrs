@@ -83,11 +83,10 @@ export function ReviewDeck({ cards, settings, onUpdated }: ReviewDeckProps) {
 
   const reviewedTodayCount = useMemo(() => {
     const todayKey = new Date().toISOString().slice(0, 10);
-    return cards.filter(
-      (c) =>
-        c.fsrs.last_review &&
-        new Date(c.fsrs.last_review).toISOString().slice(0, 10) === todayKey
-    ).length;
+    return cards.filter((c) => {
+      const last = c.fsrs.lastReview ?? c.fsrs.last_review;
+      return last && new Date(last).toISOString().slice(0, 10) === todayKey;
+    }).length;
   }, [cards]);
 
   const remainingQuota =

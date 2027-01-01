@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FolderPlus, Folder as FolderIcon, Check } from 'lucide-react';
+import { Check, Folder as FolderIcon, FolderPlus } from 'lucide-react';
 import { createFolder, FOLDER_COLORS, getFolderColorStyle } from '../db/database';
 import type { Folder } from '../types/card';
 
@@ -113,7 +113,7 @@ export function FolderPicker({
                 onClick={() => toggleFolder(folder.id)}
                 className={`btn-press inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
                   active
-                    ? `${style.bg} ${style.text} ${style.border} ring-2 ring-blue-500/20`
+                    ? `${style.bg} ${style.text}${style.border} ring-2 ring-blue-500/20`
                     : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
                 }`}
               >
