@@ -7,6 +7,7 @@ import {
   Database,
   Download,
   Eye,
+  Folder as FolderIcon,
   Layers,
   ListChecks,
   Plus,
@@ -18,7 +19,12 @@ import {
   Upload,
   Volume2,
 } from 'lucide-react';
-import { db, exportCardsJson, importCardsJson } from './db/database';
+import {
+  db,
+  exportCardsJson,
+  getFolderColorStyle,
+  importCardsJson,
+} from './db/database';
 import {
   applyReview,
   createVocabCardFromDraft,
@@ -37,6 +43,7 @@ import type {
 import { sanitizeRawInput } from './utils/listCleaner';
 import { BulkListImport } from './components/BulkListImport';
 import { CardsManager } from './components/CardsManager';
+import { FolderPicker } from './components/FolderPicker';
 import { StorageInfoModal } from './components/StorageInfoModal';
 import { formatGermanLabel, GrammarDetails, TypeBadge } from './components/GrammarBadge';
 
@@ -149,8 +156,11 @@ async function enrichSingleWithOptions(
 export function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('review');
   const [reviewMode, setReviewMode] = useState<ReviewMode>('mixed');
+  // Vide = réviser tout ; sinon ne réviser que les cartes appartenant à au moins un de ces dossiers
+  const [reviewFolderIds, setReviewFolderIds] = useState<string[]>([]);
 
   const [rawInput, setRawInput] = useState('');
+  const [addFolderIds, setAddFolderIds] = useState<string[]>([]);
   const [cleanedInputPreview, setCleanedInputPreview] = useState<string | null>(null);
   const [enriching, setEnriching] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
@@ -180,7 +190,16 @@ export function App() {
 
   const cards =
     useLiveQuery(() => db.cards.orderBy('createdAt').reverse().toArray(), []) ?? [];
+  const folders =
+    useLiveQuery(() => db.folders.orderBy('createdAt').toArray(), []) ?? [];
   const settings = useLiveQuery(() => db.settings.get('default'), []);
+
+  // Nettoie les dossiers supprimés du filtre de révision
+  useEffect(() => {
+    const validIds = new Set(folders.map((f) => f.id));
+    setReviewFolderIds((prev) => prev.filter((id) => validIds.has(id)));
+    setAddFolderIds((prev) => prev.filter((id) => validIds.has(id)));
+  }, [folders]);
 
   function showToast(message: string, tone: 'success' | 'error' | 'info' = 'info') {
     setToast({ message, tone });
@@ -272,8 +291,13 @@ export function App() {
 
   const dueCards = useMemo(() => {
     const now = new Date();
-    return cards.filter((c) => isCardDue(c, now));
-  }, [cards]);
+    const filterSet = new Set(reviewFolderIds);
+    return cards.filter((c) => {
+      if (!isCardDue(c, now)) return false;
+      if (filterSet.size === 0) return true;
+      return (c.folderIds ?? []).some((id) => filterSet.has(id));
+    });
+  }, [cards, reviewFolderIds]);
 
   const currentCard = dueCards[0] ?? null;
 
@@ -287,6 +311,14 @@ export function App() {
       setCurrentDirection(reviewMode);
     }
   }, [currentCard?.id, reviewMode]);
+
+  function toggleReviewFolder(folderId: string) {
+    setReviewFolderIds((prev) =>
+      prev.includes(folderId)
+        ? prev.filter((id) => id !== folderId)
+        : [...prev, folderId]
+    );
+  }
 
   async function handleSpeak(text: string, id: string) {
     setSpeakingId(id);
@@ -349,11 +381,15 @@ export function App() {
 
   async function handleConfirmAddDrafts() {
     if (pendingDrafts.length === 0) return;
-    const newCards = pendingDrafts.map((draft) => createVocabCardFromDraft(draft));
+    const newCards = pendingDrafts.map((draft) => ({
+      ...createVocabCardFromDraft(draft),
+      folderIds: [...addFolderIds],
+    }));
     await db.cards.bulkPut(newCards);
     setPendingDrafts([]);
     setCleanedInputPreview(null);
     setRawInput('');
+    setAddFolderIds([]);
     showToast(`${newCards.length} carte(s) ajoutée(s).`, 'success');
     setActiveTab('review');
   }
@@ -471,7 +507,7 @@ export function App() {
       <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-4 pb-28 space-y-4">
         {activeTab === 'review' && (
           <section className="space-y-4 animate-card-enter">
-            {/* Sélecteur moderne sans flèches */}
+            {/* Sélecteur de sens */}
             <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-200/80 bg-white/90 p-1.5 shadow-xs">
               {(
                 [
@@ -497,6 +533,49 @@ export function App() {
                 );
               })}
             </div>
+
+            {/* Filtre par dossier(s) façon AnkiDroid */}
+            {folders.length > 0 && (
+              <div className="surface-card flex items-center gap-1.5 overflow-x-auto rounded-2xl px-3 py-2">
+                <FolderIcon className="h-3.5 w-3.5 shrink-0 text-blue-600 mr-0.5" />
+                <button
+                  type="button"
+                  onClick={() => setReviewFolderIds([])}
+                  className={`btn-press shrink-0 rounded-full border px-3 py-1 text-[11px] font-semibold ${
+                    reviewFolderIds.length === 0
+                      ? 'border-slate-900 bg-slate-900 text-white'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  Tout
+                </button>
+                {folders.map((folder) => {
+                  const style = getFolderColorStyle(folder.color);
+                  const active = reviewFolderIds.includes(folder.id);
+                  const dueInFolder = cards.filter(
+                    (c) =>
+                      isCardDue(c, new Date()) &&
+                      (c.folderIds ?? []).includes(folder.id)
+                  ).length;
+                  return (
+                    <button
+                      key={folder.id}
+                      type="button"
+                      onClick={() => toggleReviewFolder(folder.id)}
+                      className={`btn-press inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold ${
+                        active
+                          ? `${style.bg} ${style.text} ${style.border} ring-2 ring-blue-500/20`
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span className={`h-2 w-2 rounded-full ${style.dot}`} />
+                      <span>{folder.name}</span>
+                      <span className="opacity-70">({dueInFolder})</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {currentCard && previews ? (
               <div
@@ -557,7 +636,6 @@ export function App() {
                   </button>
                 ) : (
                   <div className="space-y-4 border-t border-slate-100 pt-4 animate-card-enter">
-                    {/* Encadré réponse centré avec liseré moderne */}
                     <div className="relative overflow-hidden rounded-3xl border border-blue-100 bg-gradient-to-b from-blue-50/70 via-white to-slate-50/90 p-5 text-center space-y-2.5 shadow-xs">
                       <div className="flex items-center justify-center gap-2">
                         <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-blue-600">
@@ -653,26 +731,37 @@ export function App() {
               <div className="surface-card rounded-3xl p-8 text-center space-y-3">
                 <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-600" />
                 <h2 className="text-lg font-extrabold text-slate-900">
-                  Aucune carte à revoir pour l’instant
+                  {reviewFolderIds.length > 0
+                    ? 'Aucune carte à revoir dans cette sélection de dossiers'
+                    : 'Aucune carte à revoir pour l’instant'}
                 </h2>
-                <p className="text-xs text-slate-500">
-                  Ajoute de nouveaux mots ou importe une liste pour continuer.
-                </p>
                 <div className="flex justify-center gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('add')}
-                    className="btn-press rounded-2xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white"
-                  >
-                    Ajouter un mot
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('import')}
-                    className="btn-press rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700"
-                  >
-                    Importer une liste
-                  </button>
+                  {reviewFolderIds.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setReviewFolderIds([])}
+                      className="btn-press rounded-2xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white"
+                    >
+                      Réviser tout
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('add')}
+                        className="btn-press rounded-2xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white"
+                      >
+                        Ajouter un mot
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('import')}
+                        className="btn-press rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700"
+                      >
+                        Importer une liste
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             )}
@@ -699,6 +788,13 @@ export function App() {
                 onChange={(e) => setRawInput(e.target.value)}
                 placeholder="Ex. : ungafähr, sich erinnern , der Bahnhof"
                 className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-4 focus:ring-blue-500/10"
+              />
+
+              <FolderPicker
+                folders={folders}
+                selectedIds={addFolderIds}
+                onChange={setAddFolderIds}
+                label="Ranger dans un ou plusieurs dossiers"
               />
 
               {cleanedInputPreview && (
@@ -740,12 +836,6 @@ export function App() {
                             <span className="text-sm font-bold text-blue-700">
                               {label}
                             </span>
-                            {draft.rawInput.trim().toLowerCase() !==
-                              draft.german.trim().toLowerCase() && (
-                              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 border border-amber-200">
-                                Corrigé depuis « {draft.rawInput} »
-                              </span>
-                            )}
                           </div>
                           <input
                             value={draft.german}
@@ -848,6 +938,7 @@ export function App() {
             exampleLevel={activeSettings.exampleLevel}
             exampleLength={activeSettings.exampleLength}
             speechRate={activeSettings.speechRate}
+            folders={folders}
             onImported={(count) => {
               showToast(`${count} carte(s) ajoutée(s) depuis la liste.`, 'success');
               setActiveTab('review');
@@ -863,6 +954,7 @@ export function App() {
         {activeTab === 'cards' && (
           <CardsManager
             cards={cards}
+            folders={folders}
             speakingId={speakingId}
             onSpeak={(text, id) => void handleSpeak(text, id)}
             onToast={showToast}

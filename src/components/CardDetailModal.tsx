@@ -1,25 +1,30 @@
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Calendar, GraduationCap, RotateCcw, Trash2, Volume2, X } from 'lucide-react';
-import type { VocabCard } from '../types/card';
+import type { Folder, VocabCard } from '../types/card';
+import { FolderPicker } from './FolderPicker';
 import { formatGermanLabel, GrammarDetails, TypeBadge } from './GrammarBadge';
 
 interface CardDetailModalProps {
   card: VocabCard | null;
+  folders: Folder[];
   speakingId: string | null;
   onClose: () => void;
   onSpeak: (text: string, id: string) => void;
   onToggleMastered: (card: VocabCard) => void;
   onRequestDelete: (card: VocabCard) => void;
+  onUpdateFolders: (card: VocabCard, folderIds: string[]) => void;
 }
 
 export function CardDetailModal({
   card,
+  folders,
   speakingId,
   onClose,
   onSpeak,
   onToggleMastered,
   onRequestDelete,
+  onUpdateFolders,
 }: CardDetailModalProps) {
   useEffect(() => {
     if (!card) return;
@@ -45,7 +50,6 @@ export function CardDetailModal({
         className="surface-card animate-card-enter flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* En-tête fixe */}
         <div className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-100 px-5 pt-5 pb-3.5">
           <div className="flex flex-wrap items-center gap-2">
             <TypeBadge type={card.type} />
@@ -80,7 +84,6 @@ export function CardDetailModal({
           </div>
         </div>
 
-        {/* Corps centré */}
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
           <div className="space-y-2.5 rounded-2xl border border-slate-200/80 bg-slate-50 p-4 text-center">
             <h3 className="text-2xl font-extrabold tracking-tight text-slate-900">
@@ -102,6 +105,13 @@ export function CardDetailModal({
               Écouter le mot
             </button>
           </div>
+
+          <FolderPicker
+            folders={folders}
+            selectedIds={card.folderIds ?? []}
+            onChange={(nextIds) => onUpdateFolders(card, nextIds)}
+            label="Dossiers de cette fiche"
+          />
 
           <div className="space-y-2 rounded-2xl border border-slate-200/80 bg-white p-4">
             <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
@@ -156,7 +166,6 @@ export function CardDetailModal({
           </div>
         </div>
 
-        {/* Pied fixe */}
         <div className="grid shrink-0 grid-cols-2 gap-2.5 border-t border-slate-100 px-5 pt-3.5 pb-5">
           <button
             type="button"

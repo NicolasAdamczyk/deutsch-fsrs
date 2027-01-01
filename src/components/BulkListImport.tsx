@@ -11,8 +11,9 @@ import { db } from '../db/database';
 import { createVocabCardFromDraft } from '../services/fsrs';
 import * as geminiService from '../services/gemini';
 import * as speechService from '../services/speech';
-import type { EnrichedDraft, ExampleLength, GermanLevel } from '../types/card';
+import type { EnrichedDraft, ExampleLength, Folder, GermanLevel } from '../types/card';
 import { cleanWordList } from '../utils/listCleaner';
+import { FolderPicker } from './FolderPicker';
 import { formatGermanLabel, GrammarDetails, TypeBadge } from './GrammarBadge';
 
 interface BulkListImportProps {
@@ -20,6 +21,7 @@ interface BulkListImportProps {
   exampleLevel: GermanLevel;
   exampleLength: ExampleLength;
   speechRate: number;
+  folders: Folder[];
   onImported: (count: number) => void;
   onNeedApiKey: () => void;
   onSpeechError?: (message: string) => void;
@@ -77,6 +79,7 @@ export function BulkListImport({
   exampleLevel,
   exampleLength,
   speechRate,
+  folders,
   onImported,
   onNeedApiKey,
   onSpeechError,
@@ -87,6 +90,7 @@ export function BulkListImport({
   const [error, setError] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<EnrichedDraft[]>([]);
   const [selected, setSelected] = useState<boolean[]>([]);
+  const [selectedFolderIds, setSelectedFolderIds] = useState<string[]>([]);
   const [speakingKey, setSpeakingKey] = useState<string | null>(null);
 
   const cleaned = useMemo(() => cleanWordList(rawText), [rawText]);
@@ -155,12 +159,16 @@ export function BulkListImport({
     const chosen = drafts.filter((_, i) => selected[i]);
     if (chosen.length === 0) return;
 
-    const cardsToInsert = chosen.map((draft) => createVocabCardFromDraft(draft));
+    const cardsToInsert = chosen.map((draft) => ({
+      ...createVocabCardFromDraft(draft),
+      folderIds: [...selectedFolderIds],
+    }));
     await db.cards.bulkPut(cardsToInsert);
 
     setRawText('');
     setDrafts([]);
     setSelected([]);
+    setSelectedFolderIds([]);
     onImported(cardsToInsert.length);
   }
 
@@ -195,6 +203,13 @@ export function BulkListImport({
             'Exemples :\nhaus - maison ; laufen , schnell\n1. der apfel\n• ungafähr'
           }
           className="w-full rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-sm text-slate-900 transition focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-4 focus:ring-blue-500/10"
+        />
+
+        <FolderPicker
+          folders={folders}
+          selectedIds={selectedFolderIds}
+          onChange={setSelectedFolderIds}
+          label="Ranger la liste dans"
         />
 
         {cleaned.items.length > 0 && (
@@ -239,7 +254,7 @@ export function BulkListImport({
         <button
           type="submit"
           disabled={loading}
-          className="btn-press w-full min-h-12 inline-flex items-center justify-center gap-2 rounded-2xl bg-blue-600 py-3.5 text-sm font-bold text-white shadow-md shadow-blue-600/25 hover:bg-blue-700 disabled:opacity-50"
+          className="btn-press w-full min-h-12 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 py-3.5 text-sm font-bold text-white shadow-md shadow-blue-600/25 hover:brightness-105 disabled:opacity-50"
         >
           <Sparkles className="h-4 w-4" />
           {loading ? 'Enrichissement…' : 'Enrichir la liste'}
@@ -285,12 +300,6 @@ export function BulkListImport({
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-bold text-slate-900">{label}</span>
                         <TypeBadge type={draft.type} />
-                        {draft.rawInput.trim().toLowerCase() !==
-                          draft.german.trim().toLowerCase() && (
-                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 border border-amber-200">
-                            Corrigé depuis « {draft.rawInput} »
-                          </span>
-                        )}
                       </div>
                       <p className="text-xs text-slate-600">
                         {draft.french.join(', ')}

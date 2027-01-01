@@ -17,6 +17,13 @@ export type GermanLevel = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
 
 export type ExampleLength = 'short' | 'medium' | 'long';
 
+export interface Folder {
+  id: string;
+  name: string;
+  color: string;
+  createdAt: string;
+}
+
 export interface ExampleSentence {
   de: string;
   fr: string;
@@ -72,6 +79,7 @@ export interface VocabCard {
   meta: GrammarMeta;
   examples: ExampleSentence[];
   fsrs: FsrsCard;
+  folderIds?: string[];
 }
 
 export interface EnrichedDraft {

@@ -4,6 +4,8 @@ import {
   AlertTriangle,
   Calendar,
   CheckSquare,
+  Folder as FolderIcon,
+  FolderPlus,
   GraduationCap,
   Search,
   Square,
@@ -11,14 +13,22 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { db } from '../db/database';
+import {
+  createFolder,
+  db,
+  deleteFolderAndDetach,
+  FOLDER_COLORS,
+  getFolderColorStyle,
+} from '../db/database';
 import { markCardMasteredManually } from '../services/fsrs';
-import type { VocabCard } from '../types/card';
+import type { Folder, VocabCard } from '../types/card';
 import { CardDetailModal } from './CardDetailModal';
+import { FolderPicker } from './FolderPicker';
 import { formatGermanLabel, TypeBadge } from './GrammarBadge';
 
 interface CardsManagerProps {
   cards: VocabCard[];
+  folders: Folder[];
   speakingId: string | null;
   onSpeak: (text: string, id: string) => void;
   onToast: (message: string, tone?: 'success' | 'error' | 'info') => void;
@@ -26,11 +36,13 @@ interface CardsManagerProps {
 
 type StatusFilter = 'all' | 'active' | 'mastered';
 type DatePreset = 'all' | 'today' | '7d' | '30d' | '3m' | '1y';
+type FolderFilter = 'all' | 'none' | string;
 
 interface PendingConfirm {
-  action: 'master' | 'delete';
+  action: 'master' | 'delete' | 'delete-folder';
   ids: string[];
   labels: string[];
+  folderId?: string;
 }
 
 function getPresetStartMs(preset: DatePreset): number | null {
@@ -57,17 +69,33 @@ function getPresetStartMs(preset: DatePreset): number | null {
 
 export function CardsManager({
   cards,
+  folders,
   speakingId,
   onSpeak,
   onToast,
 }: CardsManagerProps) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [folderFilter, setFolderFilter] = useState<FolderFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [datePreset, setDatePreset] = useState<DatePreset>('all');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [confirmState, setConfirmState] = useState<PendingConfirm | null>(null);
   const [inspectedCardId, setInspectedCardId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Création dossier
+  const [showNewFolderForm, setShowNewFolderForm] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [newFolderColor, setNewFolderColor] = useState<string>('blue');
+
+  // Rangement groupé
+  const [showBulkFolderModal, setShowBulkFolderModal] = useState(false);
+  const [bulkFolderIds, setBulkFolderIds] = useState<string[]>([]);
+
+  const folderById = useMemo(
+    () => new Map(folders.map((f) => [f.id, f])),
+    [folders]
+  );
 
   const inspectedCard = useMemo(
     () => (inspectedCardId ? cards.find((c) => c.id === inspectedCardId) ?? null : null),
@@ -81,6 +109,12 @@ export function CardsManager({
     return cards.filter((card) => {
       if (statusFilter !== 'all' && card.status !== statusFilter) return false;
 
+      if (folderFilter === 'none') {
+        if ((card.folderIds ?? []).length > 0) return false;
+      } else if (folderFilter !== 'all') {
+        if (!(card.folderIds ?? []).includes(folderFilter)) return false;
+      }
+
       if (startMs !== null) {
         const createdMs = new Date(card.createdAt).getTime();
         if (Number.isNaN(createdMs) || createdMs < startMs) return false;
@@ -93,7 +127,7 @@ export function CardsManager({
         card.rawInput.toLowerCase().includes(q)
       );
     });
-  }, [cards, statusFilter, searchQuery, datePreset]);
+  }, [cards, statusFilter, folderFilter, searchQuery, datePreset]);
 
   const filteredIdSet = useMemo(
     () => new Set(filteredCards.map((c) => c.id)),
@@ -105,13 +139,13 @@ export function CardsManager({
   }, [filteredIdSet]);
 
   useEffect(() => {
-    if (!confirmState || typeof document === 'undefined') return;
+    if (!confirmState && !showBulkFolderModal) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = prevOverflow;
     };
-  }, [confirmState]);
+  }, [confirmState, showBulkFolderModal]);
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const allFilteredSelected =
@@ -131,6 +165,18 @@ export function CardsManager({
     setSelectedIds(filteredCards.map((c) => c.id));
   }
 
+  async function handleCreateFolder(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      const folder = await createFolder(newFolderName, newFolderColor);
+      setNewFolderName('');
+      setShowNewFolderForm(false);
+      onToast(`Dossier « ${folder.name} » créé.`, 'success');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Erreur création dossier.', 'error');
+    }
+  }
+
   function openConfirmForIds(action: 'master' | 'delete', ids: string[]) {
     if (ids.length === 0) return;
     const byId = new Map(cards.map((c) => [c.id, c]));
@@ -139,6 +185,30 @@ export function CardsManager({
       return card ? formatGermanLabel(card.german, card.type, card.meta) : id;
     });
     setConfirmState({ action, ids, labels });
+  }
+
+  async function handleUpdateCardFolders(card: VocabCard, folderIds: string[]) {
+    await db.cards.update(card.id, {
+      folderIds,
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  async function handleApplyBulkFolders() {
+    if (selectedIds.length === 0) return;
+    const idSet = new Set(selectedIds);
+    const nowIso = new Date().toISOString();
+    const updated = cards
+      .filter((c) => idSet.has(c.id))
+      .map((c) => ({
+        ...c,
+        folderIds: [...bulkFolderIds],
+        updatedAt: nowIso,
+      }));
+    await db.cards.bulkPut(updated);
+    setShowBulkFolderModal(false);
+    setSelectedIds([]);
+    onToast(`Dossiers mis à jour pour ${updated.length} mot(s).`, 'success');
   }
 
   async function handleToggleMasteredFromDetail(card: VocabCard) {
@@ -161,9 +231,19 @@ export function CardsManager({
     if (!confirmState || busy) return;
     setBusy(true);
     try {
-      const { action, ids } = confirmState;
-      const idSet = new Set(ids);
+      const { action, ids, folderId } = confirmState;
 
+      if (action === 'delete-folder' && folderId) {
+        await deleteFolderAndDetach(folderId);
+        if (folderFilter === folderId) {
+          setFolderFilter('all');
+        }
+        onToast('Dossier supprimé (les mots sont conservés).', 'info');
+        setConfirmState(null);
+        return;
+      }
+
+      const idSet = new Set(ids);
       if (action === 'delete') {
         await db.cards.bulkDelete(ids);
         setSelectedIds((prev) => prev.filter((id) => !idSet.has(id)));
@@ -214,21 +294,25 @@ export function CardsManager({
                 <div className="flex items-center gap-2.5">
                   <div
                     className={`flex h-10 w-10 items-center justify-center rounded-2xl ${
-                      confirmState.action === 'delete'
-                        ? 'bg-rose-50 text-rose-600'
-                        : 'bg-emerald-50 text-emerald-700'
+                      confirmState.action === 'master'
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : 'bg-rose-50 text-rose-600'
                     }`}
                   >
                     <AlertTriangle className="h-5 w-5" />
                   </div>
                   <div>
                     <h3 className="text-base font-bold text-slate-900">
-                      {confirmState.action === 'delete'
-                        ? 'Confirmer la suppression'
-                        : 'Confirmer le passage en maîtrisé'}
+                      {confirmState.action === 'delete-folder'
+                        ? 'Supprimer ce dossier ?'
+                        : confirmState.action === 'delete'
+                          ? 'Confirmer la suppression'
+                          : 'Confirmer le passage en maîtrisé'}
                     </h3>
                     <p className="text-xs text-slate-500">
-                      {confirmState.ids.length} mot(s) concerné(s)
+                      {confirmState.action === 'delete-folder'
+                        ? 'Les mots qu’il contient ne seront pas supprimés.'
+                        : `${confirmState.ids.length} mot(s) concerné(s)`}
                     </p>
                   </div>
                 </div>
@@ -244,12 +328,7 @@ export function CardsManager({
               </div>
 
               <div className="rounded-2xl border border-slate-200/80 bg-slate-50 p-3 text-xs text-slate-700 space-y-1.5">
-                <p>
-                  {confirmState.action === 'delete'
-                    ? 'Cette action supprimera définitivement ces fiches de ta base locale.'
-                    : 'Ces fiches seront archivées dans Maîtrisées et retirées des révisions actives.'}
-                </p>
-                <div className="flex flex-wrap gap-1.5 pt-1">
+                <div className="flex flex-wrap gap-1.5">
                   {confirmState.labels.map((lbl, idx) => (
                     <span
                       key={`${lbl}-${idx}`}
@@ -280,16 +359,71 @@ export function CardsManager({
                   disabled={busy}
                   onClick={() => void executeConfirmedAction()}
                   className={`btn-press min-h-11 rounded-2xl text-xs font-bold text-white disabled:opacity-50 ${
-                    confirmState.action === 'delete'
-                      ? 'bg-rose-600 hover:bg-rose-700'
-                      : 'bg-emerald-600 hover:bg-emerald-700'
+                    confirmState.action === 'master'
+                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                      : 'bg-rose-600 hover:bg-rose-700'
                   }`}
                 >
                   {busy
                     ? 'Traitement…'
-                    : confirmState.action === 'delete'
-                      ? 'Supprimer'
-                      : 'Marquer maîtrisé'}
+                    : confirmState.action === 'master'
+                      ? 'Marquer maîtrisé'
+                      : 'Supprimer'}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )
+      : null;
+
+  const bulkFolderModal =
+    showBulkFolderModal && typeof document !== 'undefined'
+      ? createPortal(
+          <div
+            className="fixed inset-0 z-[1050] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+            onClick={() => setShowBulkFolderModal(false)}
+            role="dialog"
+            aria-modal="true"
+          >
+            <div
+              className="surface-card animate-card-enter w-full max-w-md rounded-3xl p-5 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold text-slate-900">
+                  Ranger {selectedIds.length} mot(s)
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowBulkFolderModal(false)}
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-slate-500 hover:bg-slate-50"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <FolderPicker
+                folders={folders}
+                selectedIds={bulkFolderIds}
+                onChange={setBulkFolderIds}
+                label="Choisir les dossiers (remplace l'affectation)"
+              />
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowBulkFolderModal(false)}
+                  className="btn-press min-h-11 rounded-2xl border border-slate-200 bg-white text-xs font-bold text-slate-700"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleApplyBulkFolders()}
+                  className="btn-press min-h-11 rounded-2xl bg-blue-600 text-xs font-bold text-white hover:bg-blue-700"
+                >
+                  Appliquer
                 </button>
               </div>
             </div>
@@ -300,6 +434,126 @@ export function CardsManager({
 
   return (
     <section className="space-y-3 animate-card-enter">
+      {/* Bloc Dossiers */}
+      <div className="surface-card rounded-3xl p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800">
+            <FolderIcon className="h-4 w-4 text-blue-600" />
+            Dossiers
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowNewFolderForm((v) => !v)}
+            className="btn-press inline-flex items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-100"
+          >
+            <FolderPlus className="h-3.5 w-3.5" />
+            Nouveau dossier
+          </button>
+        </div>
+
+        {showNewFolderForm && (
+          <form
+            onSubmit={(e) => void handleCreateFolder(e)}
+            className="space-y-2.5 rounded-2xl border border-blue-200 bg-blue-50/40 p-3"
+          >
+            <input
+              type="text"
+              value={newFolderName}
+              onChange={(e) => setNewFolderName(e.target.value)}
+              placeholder="Ex. : Verbes à préposition, Travail, B1…"
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs focus:border-blue-500 focus:outline-none"
+            />
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                {FOLDER_COLORS.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setNewFolderColor(c.id)}
+                    aria-label={c.label}
+                    className={`h-5 w-5 rounded-full ${c.dot} ${
+                      newFolderColor === c.id ? 'ring-2 ring-offset-2 ring-slate-900' : ''
+                    }`}
+                  />
+                ))}
+              </div>
+              <button
+                type="submit"
+                className="rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700"
+              >
+                Créer
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          <button
+            type="button"
+            onClick={() => setFolderFilter('all')}
+            className={`btn-press shrink-0 rounded-full border px-3 py-1 text-[11px] font-semibold ${
+              folderFilter === 'all'
+                ? 'border-slate-900 bg-slate-900 text-white'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            Tous ({cards.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setFolderFilter('none')}
+            className={`btn-press shrink-0 rounded-full border px-3 py-1 text-[11px] font-semibold ${
+              folderFilter === 'none'
+                ? 'border-slate-900 bg-slate-900 text-white'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            Sans dossier ({cards.filter((c) => (c.folderIds ?? []).length === 0).length})
+          </button>
+          {folders.map((folder) => {
+            const style = getFolderColorStyle(folder.color);
+            const active = folderFilter === folder.id;
+            const count = cards.filter((c) => (c.folderIds ?? []).includes(folder.id)).length;
+            return (
+              <div
+                key={folder.id}
+                className={`inline-flex shrink-0 items-center gap-1 rounded-full border pl-2.5 pr-1 py-0.5 text-[11px] font-semibold ${
+                  active
+                    ? `${style.bg} ${style.text} ${style.border} ring-2 ring-blue-500/20`
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setFolderFilter(folder.id)}
+                  className="inline-flex items-center gap-1.5"
+                >
+                  <span className={`h-2 w-2 rounded-full ${style.dot}`} />
+                  <span>{folder.name}</span>
+                  <span className="opacity-70">({count})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setConfirmState({
+                      action: 'delete-folder',
+                      ids: [],
+                      labels: [folder.name],
+                      folderId: folder.id,
+                    })
+                  }
+                  aria-label={`Supprimer le dossier ${folder.name}`}
+                  className="rounded-full p-0.5 text-slate-400 hover:bg-rose-100 hover:text-rose-600"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Filtres : recherche, statut, période */}
       <div className="surface-card rounded-3xl p-4 space-y-3">
         <div className="relative">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -392,7 +646,18 @@ export function CardsManager({
           </button>
 
           {selectedIds.length > 0 && (
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setBulkFolderIds([]);
+                  setShowBulkFolderModal(true);
+                }}
+                className="btn-press inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+              >
+                <FolderIcon className="h-3.5 w-3.5" />
+                Dossiers
+              </button>
               <button
                 type="button"
                 onClick={() => openConfirmForIds('master', selectedIds)}
@@ -423,6 +688,10 @@ export function CardsManager({
           {filteredCards.map((card) => {
             const checked = selectedSet.has(card.id);
             const label = formatGermanLabel(card.german, card.type, card.meta);
+            const cardFolders = (card.folderIds ?? [])
+              .map((id) => folderById.get(id))
+              .filter((f): f is Folder => Boolean(f));
+
             return (
               <div
                 key={card.id}
@@ -462,9 +731,22 @@ export function CardsManager({
                   <p className="truncate text-xs text-slate-500">
                     {card.french.join(', ')}
                   </p>
-                  <p className="text-[10px] text-slate-400 mt-0.5">
-                    Ajouté le {new Date(card.createdAt).toLocaleDateString('fr-FR')}
-                  </p>
+                  {cardFolders.length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-1">
+                      {cardFolders.map((f) => {
+                        const style = getFolderColorStyle(f.color);
+                        return (
+                          <span
+                            key={f.id}
+                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${style.bg} ${style.text} ${style.border}`}
+                          >
+                            <span className={`h-1.5 w-1.5 rounded-full ${style.dot}`} />
+                            {f.name}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
                 </button>
 
                 <div className="flex items-center gap-1 shrink-0">
@@ -497,13 +779,16 @@ export function CardsManager({
 
       <CardDetailModal
         card={inspectedCard}
+        folders={folders}
         speakingId={speakingId}
         onClose={() => setInspectedCardId(null)}
         onSpeak={onSpeak}
         onToggleMastered={(target) => void handleToggleMasteredFromDetail(target)}
         onRequestDelete={(target) => openConfirmForIds('delete', [target.id])}
+        onUpdateFolders={(target, ids) => void handleUpdateCardFolders(target, ids)}
       />
 
+      {bulkFolderModal}
       {confirmModal}
     </section>
   );
