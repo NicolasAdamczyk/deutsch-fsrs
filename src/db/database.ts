@@ -8,7 +8,9 @@ export const DEFAULT_SETTINGS: UserSettings = {
   masteryStabilityDays: 60,
   reviewDirection: 'de_to_fr',
   maxReviewsPerDay: 20,
-  exampleLevel: 'B1-B2',
+  exampleLevel: 'B1',
+  exampleLength: 'medium',
+  speechRate: 0.95,
 };
 
 class DeutschDatabase extends Dexie {

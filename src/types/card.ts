@@ -13,7 +13,9 @@ export type GermanArticle = 'der' | 'die' | 'das';
 
 export type VerbSyntaxRule = 'position_0' | 'inversion' | 'verb_last';
 
-export type GermanLevel = 'A1-A2' | 'B1-B2' | 'C1+';
+export type GermanLevel = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
+
+export type ExampleLength = 'short' | 'medium' | 'long';
 
 export interface ExampleSentence {
   de: string;
@@ -88,4 +90,6 @@ export interface UserSettings {
   reviewDirection: 'de_to_fr' | 'fr_to_de' | 'mixed';
   maxReviewsPerDay: number;
   exampleLevel: GermanLevel;
+  exampleLength: ExampleLength;
+  speechRate: number;
 }

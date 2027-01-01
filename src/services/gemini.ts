@@ -216,7 +216,7 @@ export async function enrichSingleEntry(
   apiKey: string,
   rawInput: string,
   hintType?: CardType,
-  exampleLevel: GermanLevel = 'B1-B2'
+  exampleLevel: GermanLevel = 'B1'
 ): Promise<EnrichedDraft[]> {
   const cleaned = rawInput.trim();
   const prompt = hintType
@@ -238,7 +238,7 @@ export async function enrichNotionBatch(
   apiKey: string,
   rawLines: string[],
   onProgress?: (done: number, total: number) => void,
-  exampleLevel: GermanLevel = 'B1-B2'
+  exampleLevel: GermanLevel = 'B1'
 ): Promise<EnrichedDraft[]> {
   const drafts: EnrichedDraft[] = [];
   const chunkSize = 8;

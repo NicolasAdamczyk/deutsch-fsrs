@@ -1,72 +1,53 @@
 @import "tailwindcss";
 
-@layer base {
-  :root {
-    --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+@layer utilities {
+  .surface-card {
+    background: rgba(255, 255, 255, 0.94);
+    border: 1px solid rgba(226, 232, 240, 0.9);
+    box-shadow:
+      0 1px 2px rgba(15, 23, 42, 0.04),
+      0 12px 30px -12px rgba(15, 23, 42, 0.08);
+    transition:
+      transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 220ms ease;
   }
 
-  html,
-  body,
-  #root {
-    min-height: 100dvh;
-    background-color: #f8fafc;
-    color: #0f172a;
-    -webkit-tap-highlight-color: transparent;
-    font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  .surface-card:hover {
+    border-color: rgba(148, 163, 184, 0.65);
+    box-shadow:
+      0 4px 10px rgba(15, 23, 42, 0.06),
+      0 18px 36px -14px rgba(37, 99, 235, 0.12);
   }
-}
 
-@keyframes cardEnter {
-  from {
-    opacity: 0;
-    transform: translateY(10px) scale(0.985);
+  .btn-press {
+    transition:
+      transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 200ms ease,
+      background-color 180ms ease,
+      border-color 180ms ease;
   }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
+
+  .btn-press:hover {
+    transform: translateY(-1px);
   }
-}
 
-@keyframes toastEnter {
-  from {
-    opacity: 0;
-    transform: translateY(-8px) scale(0.96);
+  .btn-press:active {
+    transform: translateY(0) scale(0.98);
   }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
+
+  @keyframes cardEnter {
+    from {
+      opacity: 0;
+      transform: translateY(10px) scale(0.99);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
   }
-}
 
-.animate-card-enter {
-  animation: cardEnter 280ms var(--ease-smooth) both;
-}
-
-.animate-toast-enter {
-  animation: toastEnter 240ms var(--ease-smooth) both;
-}
-
-.btn-press {
-  transition:
-    transform 160ms var(--ease-smooth),
-    background-color 200ms var(--ease-smooth),
-    border-color 200ms var(--ease-smooth),
-    box-shadow 200ms var(--ease-smooth),
-    color 200ms var(--ease-smooth);
-}
-
-.btn-press:active:not(:disabled) {
-  transform: scale(0.965);
-}
-
-.surface-card {
-  background-color: #ffffff;
-  border: 1px solid rgba(226, 232, 240, 0.9);
-  box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.04),
-    0 10px 24px -12px rgba(15, 23, 42, 0.08);
-}
-
-.safe-bottom {
-  padding-bottom: max(0.625rem, env(safe-area-inset-bottom));
+  .animate-card-enter {
+    animation: cardEnter 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
 }
